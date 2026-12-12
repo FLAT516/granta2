@@ -35,11 +35,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install buildozer==1.5.1 cython==3.0.10 setuptools wheel
 
-      - name: Cache SDK
-        uses: actions/cache@v4
-        with:
-          path: ~/.buildozer
-          key: buildozer-sdk-${{ hashFiles('buildozer.spec') }}
+      - name: Clean old cache
+        run: rm -rf ~/.buildozer/android/platform
 
       - name: First run
         run: buildozer android debug || true
