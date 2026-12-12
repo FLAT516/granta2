@@ -14,10 +14,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Python
+      - name: Python 3.10
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.10'
 
       - name: Java
         uses: actions/setup-java@v4
@@ -33,7 +33,7 @@ jobs:
       - name: Pip
         run: |
           python -m pip install --upgrade pip
-          pip install buildozer cython==0.29.36 setuptools wheel
+          pip install buildozer==1.5.0 cython==3.0.10 setuptools wheel
 
       - name: Cache SDK
         uses: actions/cache@v4
@@ -41,7 +41,7 @@ jobs:
           path: ~/.buildozer
           key: buildozer-sdk-${{ hashFiles('buildozer.spec') }}
 
-      - name: First run (downloads SDK, will fail on aidl)
+      - name: First run
         run: buildozer android debug || true
         env:
           CI: true
@@ -56,7 +56,7 @@ jobs:
           mv cmdline-tools latest
           rm commandlinetools-linux-11076708_latest.zip
 
-      - name: Install build-tools 34.0.0
+      - name: Install build-tools
         run: |
           SDK=$HOME/.buildozer/android/platform/android-sdk
           yes | $SDK/cmdline-tools/latest/bin/sdkmanager --sdk_root=$SDK "build-tools;34.0.0"
