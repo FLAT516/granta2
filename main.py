@@ -1541,12 +1541,13 @@ class Donut(Widget):
         with self.canvas:
             Color(rgba=(1, 1, 1, 0.55))
             Ellipse(pos=(cx - r - dp(6), cy - r - dp(6)), size=(2 * r + dp(12), 2 * r + dp(12)))
-            if not self.data:
+            data = self.data if self.total > 0 else []
+            if not data:
                 Color(rgba=C["chip"])
                 Ellipse(pos=(cx - r, cy - r), size=(2 * r, 2 * r))
             start = 90.0
             bounds = []
-            for i, (name, val) in enumerate(self.data):
+            for i, (name, val) in enumerate(data):
                 ext = 360.0 * val / self.total * self.sweep
                 Color(rgba=hx(PIE[i % len(PIE)]))
                 Ellipse(pos=(cx - r, cy - r), size=(2 * r, 2 * r),
@@ -1564,7 +1565,7 @@ class Donut(Widget):
             if self.sweep > 0.98:
                 import math
                 start = 90.0
-                for i, (name, val) in enumerate(self.data):
+                for i, (name, val) in enumerate(data):
                     ext = 360.0 * val / self.total
                     if ext >= 22:
                         mid = math.radians(start + ext / 2)
@@ -1625,7 +1626,7 @@ class ChartScreen(BaseScreen):
             totals[r["category"]] = totals.get(r["category"], 0) + r["amount"]
         items = [(k, v) for k, v in totals.items() if v > 0]
         total = sum(v for _, v in items)
-        self.donut.data, self.donut.total = items, total
+        self.donut.total, self.donut.data = total, items
         self.donut.sweep = 0
         Animation(sweep=1, d=0.85, t="out_cubic").start(self.donut)
         self.box.clear_widgets()
@@ -1866,8 +1867,9 @@ class GrantaApp(App):
     def restore(self):
         def pick(item):
             try:
-                d = json.loads(item["read"].decode("utf-8"))
-                assert isinstance(d.get("records"), list)
+                d = json.loads(item["read"]().decode("utf-8"))
+                if not isinstance(d.get("records"), list):
+                    raise ValueError("no records")
             except Exception:
                 self.notify("Неверный файл копии")
                 return
