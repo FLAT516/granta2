@@ -33,7 +33,7 @@ jobs:
       - name: Pip
         run: |
           python -m pip install --upgrade pip
-          pip install buildozer==1.5.0 cython==3.0.10 setuptools wheel
+          pip install git+https://github.com/kivy/buildozer.git cython==3.0.10 setuptools wheel
 
       - name: Clean old cache
         run: rm -rf ~/.buildozer/android/platform
