@@ -1906,6 +1906,5 @@ class GrantaApp(App):
     def on_stop(self):
         self.save()
 
-
 if __name__ == "__main__":
     GrantaApp().run()
