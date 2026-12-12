@@ -9,6 +9,7 @@ python.version = 3.10
 requirements = python3,kivy,pyjnius,android
 orientation = portrait
 fullscreen = 0
+p4a.branch = develop
 
 android.sdk_build_tools = 34.0.0
 android.api = 34
