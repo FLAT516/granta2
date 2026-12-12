@@ -35,13 +35,23 @@ jobs:
           python -m pip install --upgrade pip
           pip install buildozer cython==0.29.36 setuptools wheel
 
+      - name: Cache SDK
+        uses: actions/cache@v4
+        with:
+          path: ~/.buildozer
+          key: buildozer-sdk-${{ hashFiles('buildozer.spec') }}
+
+      - name: First run (downloads SDK, will fail on aidl)
+        run: buildozer android debug || true
+        env:
+          CI: true
+
       - name: Install build-tools 34.0.0
         run: |
-          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --sdk_root=$ANDROID_HOME "build-tools;34.0.0"
-        env:
-          ANDROID_HOME: /home/runner/.buildozer/android/platform/android-sdk
+          SDK=$HOME/.buildozer/android/platform/android-sdk
+          yes | $SDK/cmdline-tools/latest/bin/sdkmanager --sdk_root=$SDK "build-tools;34.0.0"
 
-      - name: Build
+      - name: Build APK
         run: buildozer -v android debug
         env:
           CI: true
