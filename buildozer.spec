@@ -5,11 +5,10 @@ package.domain = org.granta
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,json
 version = 1.0
-requirements = python3,kivy,pyjnius,android
+requirements = python3==3.10.0,hostpython3==3.10.0,kivy,pyjnius,android
 orientation = portrait
 fullscreen = 0
 p4a.branch = develop
-p4a.kivy_branch = master
 
 android.sdk_build_tools = 34.0.0
 android.api = 34
