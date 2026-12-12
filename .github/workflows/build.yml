@@ -46,6 +46,16 @@ jobs:
         env:
           CI: true
 
+      - name: Install cmdline-tools
+        run: |
+          SDK=$HOME/.buildozer/android/platform/android-sdk
+          mkdir -p $SDK/cmdline-tools
+          cd $SDK/cmdline-tools
+          wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          unzip -q commandlinetools-linux-11076708_latest.zip
+          mv cmdline-tools latest
+          rm commandlinetools-linux-11076708_latest.zip
+
       - name: Install build-tools 34.0.0
         run: |
           SDK=$HOME/.buildozer/android/platform/android-sdk
