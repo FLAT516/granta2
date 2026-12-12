@@ -5,8 +5,7 @@ package.domain = org.granta
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,json
 version = 1.0
-python.version = 3.10
-requirements = python3==3.10.0,kivy,pyjnius,android
+requirements = python3,kivy,pyjnius,android
 orientation = portrait
 fullscreen = 0
 p4a.branch = develop
