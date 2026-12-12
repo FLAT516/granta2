@@ -140,6 +140,18 @@ def normalize(d):
     return d
 
 
+def check_backup(d):
+    """Бросает исключение, если файл не похож на копию «Гранты»."""
+    if not isinstance(d.get("records"), list):
+        raise ValueError("нет записей")
+    for r in d["records"]:
+        datetime.strptime(r["date"], "%Y-%m-%d")
+        if not isinstance(r["amount"], (int, float)):
+            raise ValueError("неверная сумма")
+        if not all(isinstance(r[k], str) for k in ("id", "type", "category", "name")):
+            raise ValueError("неверная запись")
+
+
 def write_xlsx(header, rows, sheet="Гранта"):
     """Минимальный корректный .xlsx без внешних зависимостей."""
     def col(i):
@@ -344,19 +356,65 @@ class Storage:
         return out
 
     def _ms_read(self, uri):
-        from jnius import autoclass
         res = _activity().getContentResolver()
         ins = res.openInputStream(uri)
-        baos = autoclass("java.io.ByteArrayOutputStream")()
+        data = bytearray()
         chunk = bytearray(8192)
-        while True:
-            n = ins.read(chunk)
-            if n <= 0:
-                break
-            baos.write(chunk, 0, n)
-        ins.close()
-        return bytes(baos.toByteArray())
+        try:
+            while True:
+                n = ins.read(chunk)
+                if n < 0:
+                    break
+                data += chunk[:n]
+                if len(data) > 10 * 1024 * 1024:
+                    raise ValueError("Файл слишком большой")
+        finally:
+            ins.close()
+        return bytes(data)
 
+    def pick_file(self, on_done, on_error):
+        """Системный выбор файла: память телефона, карта памяти, Диск и т.д."""
+        from jnius import autoclass
+        from android import activity
+        Intent = autoclass("android.content.Intent")
+        code = 4711
+
+        def result(request, status, intent):
+            if request != code:
+                return
+            activity.unbind(on_activity_result=result)
+            if status != -1 or intent is None:  # -1 = RESULT_OK, иначе отмена
+                return
+            uri = intent.getData()
+
+            def load(dt):
+                try:
+                    item = {"name": self._file_name(uri), "read": lambda: self._ms_read(uri)}
+                except Exception as e:
+                    on_error(e)
+                    return
+                on_done(item)
+            Clock.schedule_once(load, 0)  # вернуться в поток интерфейса
+
+        intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        intent.addCategory(Intent.CATEGORY_OPENABLE)
+        intent.setType("*/*")  # у .json на разных телефонах разный тип
+        activity.bind(on_activity_result=result)
+        try:
+            _activity().startActivityForResult(intent, code)
+        except Exception:
+            activity.unbind(on_activity_result=result)
+            raise
+
+    def _file_name(self, uri):
+        cur = _activity().getContentResolver().query(uri, None, None, None, None)
+        name = None
+        if cur is not None:
+            i = cur.getColumnIndex("_display_name")
+            if i >= 0 and cur.moveToFirst():
+                name = cur.getString(i)
+            cur.close()
+        return name or "выбранный файл"
 
 # ---------------------------------------------------------------- KV
 KV = """
@@ -468,6 +526,9 @@ KV = """
 
 <Field>:
     multiline: False
+    input_type: 'text'
+    keyboard_suggestions: False
+    write_tab: False
     font_size: sp(16)
     padding: [dp(14), dp(15), dp(14), dp(12)]
     background_color: 0,0,0,0
@@ -484,6 +545,9 @@ KV = """
             pos: self.pos
             size: self.size
             radius: [dp(14)]
+        # последний цвет в canvas.before — это цвет текста и подсказки
+        Color:
+            rgba: app.C['gray'] if not self.text else app.C['text']
     canvas.after:
         Color:
             rgba: app.C['purple'] if self.focus else (0.15,0.10,0.28,0.10)
@@ -852,6 +916,10 @@ class FilesDialog(BaseModal):
         super().__init__(**kw)
         self.title("Восстановить", "Выберите файл резервной копии")
         items = app.storage.list_backups()
+        if IS_ANDROID:
+            browse = PillButton(text="Найти файл в памяти", height=dp(46), font_size=sp(14))
+            browse.bind(on_release=lambda *_: (self.dismiss(), app.browse_backup(on_pick)))
+            self.sheet.add_widget(browse)
         sv = ScrollView(size_hint_y=None, height=min(dp(300), max(dp(120), len(items) * dp(62))),
                         bar_width=dp(5), bar_color=C["purple"], bar_inactive_color=C["chip"],
                         scroll_type=["bars", "content"])
@@ -933,30 +1001,31 @@ class RecordDialog(BaseModal):
         self.f_first = None
         self.f_km = self.f_qty = None
         if kind == "fuel":
-            self.f_first = Field(hint_text="Количество, л", input_filter=None)
-            self.sheet.add_widget(self.f_first)
+            self.f_first = Field(hint_text="Например: 40", input_type="tel")
+            self.add_field("Сколько литров залили", self.f_first)
         else:
-            hints = {1: "Название (масло, фильтры, колодки)",
-                     2: "Название (запчасти, ремонт, шиномонтаж)",
-                     3: "Название (аксессуары, химия, инструменты)",
-                     4: "Название (прочие расходы)"}
-            self.f_first = SuggestField(app, cat_idx, hints.get(cat_idx, "Название"))
-            self.sheet.add_widget(self.f_first)
+            hints = {1: ("Что сделано по ТО", "Например: замена масла"),
+                     2: ("Что ремонтировали", "Например: передние колодки"),
+                     3: ("Что купили", "Например: щётки, незамерзайка"),
+                     4: ("На что потратили", "Например: мойка, парковка")}
+            caption, hint = hints[cat_idx]
+            self.f_first = SuggestField(app, cat_idx, hint)
+            self.add_field(caption, self.f_first)
             if cat_idx in (1, 2):
-                self.f_km = Field(hint_text="Километраж, км")
-                self.sheet.add_widget(self.f_km)
+                self.f_km = Field(hint_text="Например: 125000", input_type="tel")
+                self.add_field("Пробег, км (можно не заполнять)", self.f_km)
             if cat_idx == 3:
-                self.f_qty = Field(hint_text="Кол-во, шт.")
-                self.sheet.add_widget(self.f_qty)
-        self.f_sum = Field(hint_text="Сумма, руб. (можно 0)")
-        self.sheet.add_widget(self.f_sum)
+                self.f_qty = Field(hint_text="Например: 2", input_type="tel")
+                self.add_field("Количество, шт. (можно не заполнять)", self.f_qty)
+        self.f_sum = Field(hint_text="Например: 2500", input_type="tel")
+        self.add_field("Сумма, руб. (можно 0)", self.f_sum)
         self.date_iso = rec["date"] if rec else date.today().isoformat()
         self.dbtn = PillButton(text="Дата: " + dshow(self.date_iso), height=dp(46),
                                font_size=sp(14), size_hint_x=None, width=dp(230))
         self.dbtn.bind(on_release=lambda *_: DateDialog(self.date_iso, self.set_date).open())
         self.sheet.add_widget(self.dbtn)
         if rec:
-            self.f_first.text = rec["liters"] if kind == "fuel" else rec["name"]
+            self.f_first.text = f"{rec['liters']:g}" if kind == "fuel" else rec["name"]
             self.f_sum.text = f"{rec['amount']:g}"
             if self.f_km and rec.get("km") is not None:
                 self.f_km.text = f"{rec['km']:g}"
@@ -966,6 +1035,10 @@ class RecordDialog(BaseModal):
                           ("Сохранить", self.save, True)])
         else:
             self.buttons([("Отмена", self.dismiss, False), ("Добавить", self.save, True)])
+
+    def add_field(self, caption, widget):
+        self.sheet.add_widget(lbl(caption, 13, C["deep"], True))
+        self.sheet.add_widget(widget)
 
     def set_date(self, iso):
         self.date_iso = iso
@@ -1856,7 +1929,7 @@ class GrantaApp(App):
         Clock.schedule_once(kill, 6 if action else 3)
 
     def backup(self):
-        name = f"granta_backup_{date.today():%Y%m%d_%H%M}.json"
+        name = f"granta_backup_{datetime.now():%Y%m%d_%H%M}.json"
         data = json.dumps(self.data, ensure_ascii=False, indent=2).encode("utf-8")
         try:
             where = self.storage.save_public(name, data, "application/json")
@@ -1867,9 +1940,8 @@ class GrantaApp(App):
     def restore(self):
         def pick(item):
             try:
-                d = json.loads(item["read"]().decode("utf-8"))
-                if not isinstance(d.get("records"), list):
-                    raise ValueError("no records")
+                d = json.loads(item["read"]().decode("utf-8-sig"))
+                check_backup(d)
             except Exception:
                 self.notify("Неверный файл копии")
                 return
@@ -1881,6 +1953,14 @@ class GrantaApp(App):
                 self.notify("Данные восстановлены")
             Confirm("Восстановить", f"Заменить текущие данные файлом\n{item['name']}?", do).open()
         FilesDialog(self, pick).open()
+
+    def browse_backup(self, on_pick):
+        def fail(e):
+            self.notify(f"Не удалось открыть файл: {e}")
+        try:
+            self.storage.pick_file(on_pick, fail)
+        except Exception as e:
+            fail(e)
 
     def export_excel(self):
         rows = []
