@@ -59,7 +59,9 @@ MONTHS = ["Январь", "Февраль", "Март", "Апрель", "Май"
 MONTHS_S = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"]
 WD = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
 WDL = ["П", "В", "С", "Ч", "П", "С", "В"]
-COLW = [dp(84), dp(112), dp(168), dp(58), dp(92), dp(58), dp(104)]
+# доли ширины колонок таблицы истории (в сумме 1.0) и короткие заголовки для экрана
+COLW = [0.16, 0.18, 0.24, 0.11, 0.12, 0.06, 0.13]
+THEAD = ["Дата", "Категория", "Название", "Литры", "Км", "Шт.", "Сумма"]
 HEAD = ["Дата", "Категория", "Название", "Литры", "Км", "Кол-во", "Сумма"]
 
 
@@ -267,7 +269,7 @@ class Storage:
         if IS_ANDROID:
             try:
                 from jnius import autoclass
-                if autoclass("android.os.Build").VERSION.SDK_INT >= 29:
+                if autoclass("android.os.Build$VERSION").SDK_INT >= 29:
                     loc = self._ms_save(name, data, mime)
                     if loc:
                         return loc
@@ -297,13 +299,13 @@ class Storage:
         from jnius import autoclass
         act = _activity()
         CV = autoclass("android.content.ContentValues")
-        MS = autoclass("android.provider.MediaStore")
+        MS = autoclass("android.provider.MediaStore$Downloads")
         v = CV()
-        v.put(MS.MediaColumns.DISPLAY_NAME, name)
-        v.put(MS.MediaColumns.MIME_TYPE, mime)
-        v.put(MS.MediaColumns.RELATIVE_PATH, "Download/Granta")
+        v.put("_display_name", name)
+        v.put("mime_type", mime)
+        v.put("relative_path", "Download/Granta")
         res = act.getContentResolver()
-        uri = res.insert(MS.Downloads.EXTERNAL_CONTENT_URI, v)
+        uri = res.insert(MS.EXTERNAL_CONTENT_URI, v)
         if uri is None:
             return None
         out = res.openOutputStream(uri)
@@ -332,15 +334,15 @@ class Storage:
 
     def _ms_list(self):
         from jnius import autoclass
-        if autoclass("android.os.Build").VERSION.SDK_INT < 29:
+        if autoclass("android.os.Build$VERSION").SDK_INT < 29:
             return []
         act = _activity()
-        MS = autoclass("android.provider.MediaStore")
+        MS = autoclass("android.provider.MediaStore$Downloads")
         CU = autoclass("android.content.ContentUris")
         res = act.getContentResolver()
-        proj = [MS.MediaColumns._ID, MS.MediaColumns.DISPLAY_NAME]
-        cur = res.query(MS.Downloads.EXTERNAL_CONTENT_URI, proj,
-                        MS.MediaColumns.RELATIVE_PATH + " LIKE ?",
+        proj = ["_id", "_display_name"]
+        cur = res.query(MS.EXTERNAL_CONTENT_URI, proj,
+                        "relative_path LIKE ?",
                         ["Download/Granta/%"], None)
         out = []
         if cur is None:
@@ -349,7 +351,7 @@ class Storage:
             _id, nm = cur.getLong(0), cur.getString(1)
             if not nm.lower().endswith(".json"):
                 continue
-            uri = CU.withAppendedId(MS.Downloads.EXTERNAL_CONTENT_URI, _id)
+            uri = CU.withAppendedId(MS.EXTERNAL_CONTENT_URI, _id)
             out.append({"name": nm, "where": "Download/Granta",
                         "read": lambda u=uri: self._ms_read(u)})
         cur.close()
@@ -1268,30 +1270,45 @@ class HomeScreen(BaseScreen):
             b.text = app.cat(i)
 
 
+def table_cells(row, values, size, color, bold=False, min_h=36):
+    """Ячейки строки таблицы: длинный текст переносится, высота строки растёт."""
+    cells = []
+
+    def fit(*_):
+        row.height = max([dp(min_h)] + [c.texture_size[1] + dp(10) for c in cells])
+
+    for i, v in enumerate(values):
+        c = Label(text=v, font_size=sp(size), color=color, bold=bold,
+                  size_hint_x=COLW[i], halign="center", valign="middle")
+        c.bind(width=lambda inst, w: setattr(inst, "text_size", (max(1, w - dp(3)), None)))
+        c.bind(texture_size=fit)
+        cells.append(c)
+        row.add_widget(c)
+
+
 class RecordRow(ButtonBehavior, BoxLayout):
-    def __init__(self, app, rec, cols, **kw):
-        super().__init__(size_hint_y=None, height=dp(46), **kw)
+    def __init__(self, app, rec, **kw):
+        super().__init__(size_hint_y=None, height=dp(36), **kw)
         self.app, self.rec = app, rec
         self._ev, self._fired = None, False
-        vals = [dshow(rec["date"]), rec["category"], rec["name"],
-                fqty(rec.get("liters")), fkm(rec.get("km")), fqty(rec.get("qty")),
-                money(rec["amount"])]
-        for i, v in enumerate(vals):
-            l = Label(text=v, font_size=sp(13), color=C["text"] if i != 6 else C["deep"],
-                      bold=i in (2, 6), size_hint_x=None, width=cols[i],
-                      shorten=True, shorten_from="right", halign="left" if i == 2 else "center")
-            l.bind(size=lambda inst, s: setattr(inst, "text_size", (s[0] - dp(8), s[1])))
-            self.add_widget(l)
+        nb = "\u00a0"  # неразрывный пробел: числа не переносятся
+        table_cells(self, [dshow(rec["date"]), rec["category"], rec["name"],
+                           fqty(rec.get("liters")), fkm(rec.get("km")).replace(" ", nb),
+                           fqty(rec.get("qty")), money(rec["amount"]).replace(" ", nb)],
+                    11, C["text"])
         with self.canvas.before:
             self._c = Color(rgba=(1, 1, 1, 0.75))
-            self._r = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(10)])
+            self._r = Rectangle(pos=self.pos, size=self.size)
+            Color(rgba=(0.40, 0.31, 0.64, 0.18))
+            self._line = Rectangle(pos=self.pos, size=(self.width, dp(1)))
         self.bind(pos=self._sync, size=self._sync)
 
     def _sync(self, *_):
-        self._r.pos, self._r.size = (self.x + dp(2), self.y + dp(2)), (self.width - dp(4), self.height - dp(4))
+        self._r.pos, self._r.size = self.pos, self.size
+        self._line.pos, self._line.size = self.pos, (self.width, dp(1))
 
     def paint(self, selected, zebra):
-        self._c.rgba = C["chip"] if selected else ((1, 1, 1, 0.82) if zebra else (1, 1, 1, 0.55))
+        self._c.rgba = C["chip"] if selected else ((1, 1, 1, 0.95) if zebra else (1, 1, 1, 0.70))
 
     def on_press(self):
         self._fired = False
@@ -1320,7 +1337,7 @@ class HistoryScreen(BaseScreen):
         super().__init__(**kw)
         self.query = ""
         self.fcat = "Все"
-        self.sort = "Дата ↓"
+        self.sort = "Новые"
         self.select_mode = False
         self.selected = set()
 
@@ -1346,19 +1363,27 @@ class HistoryScreen(BaseScreen):
             chips.add_widget(c)
         sv.add_widget(chips)
         row.add_widget(sv)
-        self.spin = Spin(text=self.sort, values=["Дата ↓", "Дата ↑", "Сумма ↓", "Сумма ↑"], width=dp(104))
+        self.spin = Spin(text=self.sort, values=["Новые", "Старые", "Дорогие", "Дешёвые"], width=dp(104))
         self.spin.bind(text=lambda _i, v: self.set_sort(v))
         row.add_widget(self.spin)
         pad.add_widget(row)
         root.add_widget(pad)
 
-        self.table = ScrollView(do_scroll_x=True, do_scroll_y=True, bar_width=dp(6),
-                                bar_color=C["purple"], bar_inactive_color=C["chip"],
-                                scroll_type=["bars", "content"])
-        self.grid = GridLayout(cols=7, size_hint=(None, None), spacing=dp(2), padding=[dp(10), dp(6)])
-        self.grid.width = sum(COLW) + dp(20) + dp(12)
+        box = BoxLayout(orientation="vertical", padding=[dp(4), dp(6), dp(4), 0])
+        head = BoxLayout(size_hint_y=None, height=dp(34))
+        with head.canvas.before:
+            Color(rgba=C["chip"])
+            hr = Rectangle(pos=head.pos, size=head.size)
+        head.bind(pos=lambda i, v: setattr(hr, "pos", v), size=lambda i, v: setattr(hr, "size", v))
+        table_cells(head, THEAD, 10.5, C["purple"], True, 34)
+        box.add_widget(head)
+        self.table = ScrollView(do_scroll_x=False, bar_width=dp(3),
+                                bar_color=C["purple"], bar_inactive_color=C["chip"])
+        self.grid = GridLayout(cols=1, size_hint_y=None)
+        self.grid.bind(minimum_height=self.grid.setter("height"))
         self.table.add_widget(self.grid)
-        root.add_widget(self.table)
+        box.add_widget(self.table)
+        root.add_widget(box)
 
         self.foot = BoxLayout(size_hint_y=None, height=dp(52), padding=[dp(16), dp(6)], spacing=dp(8))
         self.foot_l = lbl("", 13, C["gray"])
@@ -1412,35 +1437,23 @@ class HistoryScreen(BaseScreen):
                 if self.query not in hay:
                     continue
             out.append(r)
-        rev = self.sort.endswith("↓")
-        key = (lambda r: r["amount"]) if self.sort.startswith("Сумма") else (lambda r: r["date"])
+        rev = self.sort in ("Новые", "Дорогие")
+        by_sum = self.sort in ("Дорогие", "Дешёвые")
+        key = (lambda r: r["amount"]) if by_sum else (lambda r: r["date"])
         return sorted(out, key=key, reverse=rev)
 
     def refresh(self):
         if not self.grid:
             return
         self.grid.clear_widgets()
-        for i, h in enumerate(HEAD):
-            l = Label(text=h, font_size=sp(12), bold=True, color=C["purple"],
-                      size_hint=(None, None), width=COLW[i], height=dp(32))
-            with l.canvas.before:
-                Color(rgba=C["chip"])
-                rr = RoundedRectangle(pos=l.pos, size=l.size, radius=[dp(8)])
-            l.bind(pos=lambda inst, v, r=rr: setattr(r, "pos", v),
-                   size=lambda inst, v, r=rr: setattr(r, "size", v))
-            self.grid.add_widget(l)
         rows = self.rows()
         for k, r in enumerate(rows):
-            row = RecordRow(self.app, r, COLW)
+            row = RecordRow(self.app, r)
             row.paint(r["id"] in self.selected, k % 2 == 0)
             self.grid.add_widget(row)
         if not rows:
-            e = Label(text="Записей не найдено", font_size=sp(15), color=C["gray"],
-                      size_hint=(None, None), width=sum(COLW), height=dp(90))
-            self.grid.add_widget(e)
-            for _ in range(6):
-                self.grid.add_widget(Widget(size_hint=(None, None), width=dp(1), height=dp(90)))
-        self.grid.height = dp(32) + dp(48) * max(1, len(rows)) + dp(20)
+            self.grid.add_widget(Label(text="Записей не найдено", font_size=sp(15),
+                                       color=C["gray"], size_hint_y=None, height=dp(90)))
         total = sum(r["amount"] for r in rows)
         self.foot_l.text = (f"Выбрано: {len(self.selected)}" if self.select_mode
                             else f"Записей: {len(rows)} · {money(total)} ₽")
@@ -1618,7 +1631,7 @@ class Donut(Widget):
             if not data:
                 Color(rgba=C["chip"])
                 Ellipse(pos=(cx - r, cy - r), size=(2 * r, 2 * r))
-            start = 90.0
+            start = 0.0
             bounds = []
             for i, (name, val) in enumerate(data):
                 ext = 360.0 * val / self.total * self.sweep
@@ -1630,18 +1643,18 @@ class Donut(Widget):
             Color(rgba=(1, 1, 1, 1))
             for a in bounds:
                 import math
-                rad = math.radians(a)
+                rad = math.radians(90 - a)
                 Line(points=[cx + math.cos(rad) * r * 0.56, cy + math.sin(rad) * r * 0.56,
                              cx + math.cos(rad) * r, cy + math.sin(rad) * r], width=dp(1.4))
             Color(rgba=(1, 1, 1, 1))
             Ellipse(pos=(cx - r * 0.56, cy - r * 0.56), size=(r * 1.12, r * 1.12))
             if self.sweep > 0.98:
                 import math
-                start = 90.0
+                start = 0.0
                 for i, (name, val) in enumerate(data):
                     ext = 360.0 * val / self.total
                     if ext >= 22:
-                        mid = math.radians(start + ext / 2)
+                        mid = math.radians(90 - (start + ext / 2))
                         t = CoreLabel(text=f"{val/self.total*100:.1f}%", font_size=sp(13),
                                       bold=True, color=(1, 1, 1, 1))
                         t.refresh()
@@ -1697,7 +1710,8 @@ class ChartScreen(BaseScreen):
         totals = {}
         for r in recs:
             totals[r["category"]] = totals.get(r["category"], 0) + r["amount"]
-        items = [(k, v) for k, v in totals.items() if v > 0]
+        items = sorted(((k, v) for k, v in totals.items() if v > 0),
+                       key=lambda kv: kv[1], reverse=True)
         total = sum(v for _, v in items)
         self.donut.total, self.donut.data = total, items
         self.donut.sweep = 0
@@ -1758,7 +1772,7 @@ class GrantaApp(App):
         if IS_ANDROID:
             try:
                 from jnius import autoclass
-                if autoclass("android.os.Build").VERSION.SDK_INT < 29:
+                if autoclass("android.os.Build$VERSION").SDK_INT < 29:
                     from android.permissions import request_permissions, Permission
                     request_permissions([Permission.WRITE_EXTERNAL_STORAGE,
                                          Permission.READ_EXTERNAL_STORAGE])
