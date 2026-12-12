@@ -5,7 +5,7 @@ package.domain = org.granta
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,json
 version = 1.0
-requirements = python3,kivy,android,pyjnius
+requirements = python3,kivy,pyjnius,android
 orientation = portrait
 fullscreen = 0
 
